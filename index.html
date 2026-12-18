@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>冒険者マイページ</title>
+<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+  :root {
+    --bg: #1b1530; --card: #2a2147; --line: #4a3d78;
+    --text: #ffffff; --sub: #d9d2f5; --accent: #ffd54a; --exp: #5be3a1; --danger: #ff8a8a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font-family: "Hiragino Sans", "Noto Sans JP", sans-serif; font-size: 16px;
+    display: flex; justify-content: center; padding: 24px 16px env(safe-area-inset-bottom);
+  }
+  main { width: 100%; max-width: 420px; }
+  h1 { font-size: 20px; margin: 0 0 16px; color: var(--accent); letter-spacing: .05em; }
+  .card { background: var(--card); border: 2px solid var(--line); border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+  .hidden { display: none !important; }
+  .center { text-align: center; }
+  .profile { display: flex; align-items: center; gap: 16px; }
+  .profile img { width: 72px; height: 72px; border-radius: 50%; border: 3px solid var(--accent); object-fit: cover; background: #000; }
+  .name { font-size: 22px; font-weight: 700; }
+  .job { font-size: 15px; color: var(--sub); margin-top: 4px; }
+  .level { font-size: 44px; font-weight: 800; color: var(--accent); line-height: 1; }
+  .level small { font-size: 18px; margin-right: 4px; }
+  .bar { height: 16px; background: #120d22; border-radius: 8px; overflow: hidden; margin: 12px 0 8px; border: 1px solid var(--line); }
+  .bar > div { height: 100%; background: var(--exp); width: 0; transition: width .8s ease; }
+  .exp-text { font-size: 15px; color: var(--sub); }
+  .label { font-size: 14px; color: var(--sub); margin-bottom: 6px; }
+  .next { font-size: 18px; font-weight: 700; }
+  input {
+    width: 100%; font-size: 18px; padding: 12px; border-radius: 10px; border: 2px solid var(--line);
+    background: #120d22; color: var(--text); margin: 8px 0 12px;
+  }
+  button {
+    width: 100%; font-size: 17px; font-weight: 700; padding: 14px; border: none; border-radius: 12px;
+    background: var(--accent); color: #1b1530; cursor: pointer;
+  }
+  button:disabled { opacity: .5; }
+  .error { color: var(--danger); font-size: 15px; margin-top: 8px; }
+  .note { font-size: 14px; color: var(--sub); line-height: 1.6; }
+  .demo-badge { background: var(--danger); color: #1b1530; font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 999px; display: inline-block; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <div id="demoBadge" class="demo-badge hidden">デモ表示（LINE未接続）</div>
+  <h1>冒険者マイページ</h1>
+
+  <!-- 読み込み中 -->
+  <section id="loading" class="card center">
+    <p>冒険の記録を読み込んでいます…</p>
+  </section>
+
+  <!-- 初回登録：招待コードで本人とLINEを結びつける -->
+  <section id="register" class="card hidden">
+    <p class="next">はじめまして！</p>
+    <p class="note">合格連絡に書かれている<strong>招待コード</strong>を入力してください。最初の1回だけで、次からはLINEを開くだけで自分のページが表示されます。</p>
+    <input id="codeInput" placeholder="例：K7QX-29PL" autocomplete="off" autocapitalize="characters">
+    <button id="registerBtn">登録する</button>
+    <p id="registerError" class="error hidden"></p>
+  </section>
+
+  <!-- マイページ -->
+  <section id="mypage" class="hidden">
+    <div class="card profile">
+      <img id="avatar" alt="">
+      <div>
+        <div id="name" class="name"></div>
+        <div id="job" class="job"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">現在のレベル</div>
+      <div class="level"><small>Lv.</small><span id="level"></span></div>
+      <div class="bar"><div id="expBar"></div></div>
+      <div id="expText" class="exp-text"></div>
+    </div>
+
+    <div class="card">
+      <div class="label">次回の冒険</div>
+      <div id="nextSession" class="next"></div>
+    </div>
+
+    <p class="note center">このページはあなただけに表示されています</p>
+  </section>
+
+  <!-- エラー -->
+  <section id="fatal" class="card hidden">
+    <p class="next">読み込めませんでした</p>
+    <p id="fatalText" class="note"></p>
+  </section>
+</main>
+
+<script>
+/* ===== 設定：ここだけ書き換える ===== */
+const LIFF_ID = "2013251734-GskcmEsw";              // LINE Developers の LIFF タブに出る ID
+const GAS_URL = "https://script.google.com/macros/s/AKfycbx6WHOKe_Pi9AXzAxMIQrEd-6NKLCKPn9VoIqYPdn6QVNAUmnZz8_dH8D-YHnnFPtOHqw/exec"; // .../exec で終わるURL
+/* ==================================== */
+
+const DEMO = new URLSearchParams(location.search).has("demo");
+const $ = (id) => document.getElementById(id);
+const show = (id) => {
+  ["loading", "register", "mypage", "fatal"].forEach((s) => $(s).classList.toggle("hidden", s !== id));
+};
+
+let idToken = null;
+let lineProfile = null;
+
+// サーバー（Apps Script）呼び出し。Content-Type を text/plain にすると CORS の事前確認が起きない
+async function callServer(payload) {
+  if (DEMO) return demoServer(payload);
+  const res = await fetch(GAS_URL, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({ ...payload, idToken }),
+  });
+  return res.json();
+}
+
+function render(me) {
+  const fallback = "data:image/svg+xml," + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72"><rect width="72" height="72" fill="#4a3d78"/>' +
+    '<text x="36" y="47" font-size="32" text-anchor="middle" fill="#ffd54a" font-family="sans-serif">' +
+    String(me.name || "?").charAt(0) + '</text></svg>');
+  $("avatar").onerror = () => { $("avatar").onerror = null; $("avatar").src = fallback; };
+  $("avatar").src = (lineProfile && lineProfile.pictureUrl) || me.avatarUrl || fallback;
+  $("name").textContent = me.name;
+  $("job").textContent = me.job ? `職業：${me.job}` : "職業：初回の診断後に決まります";
+  $("level").textContent = me.level;
+  const inLevel = me.exp - me.currentLevelExp;
+  const span = me.nextLevelExp ? me.nextLevelExp - me.currentLevelExp : 0;
+  const pct = span > 0 ? Math.min(100, Math.round((inLevel / span) * 100)) : 100;
+  requestAnimationFrame(() => ($("expBar").style.width = pct + "%"));
+  $("expText").textContent = me.nextLevelExp
+    ? `経験値 ${me.exp}（次のレベルまで あと ${me.nextLevelExp - me.exp}）`
+    : `経験値 ${me.exp}（最高レベル）`;
+  $("nextSession").textContent = me.nextSession || "決まりしだいLINEでお知らせします";
+  show("mypage");
+}
+
+async function loadMe() {
+  const r = await callServer({ action: "me" });
+  if (!r.ok) throw new Error(r.error || "サーバーエラー");
+  if (r.registered) render(r.me);
+  else show("register");
+}
+
+$("registerBtn").addEventListener("click", async () => {
+  const code = $("codeInput").value.trim().toUpperCase();
+  const err = $("registerError");
+  err.classList.add("hidden");
+  if (!code) { err.textContent = "招待コードを入力してください"; err.classList.remove("hidden"); return; }
+  $("registerBtn").disabled = true;
+  try {
+    const r = await callServer({ action: "register", code });
+    if (!r.ok) { err.textContent = r.error; err.classList.remove("hidden"); return; }
+    render(r.me);
+  } catch (e) {
+    err.textContent = "通信に失敗しました。時間をおいて試してください"; err.classList.remove("hidden");
+  } finally {
+    $("registerBtn").disabled = false;
+  }
+});
+
+async function main() {
+  try {
+    if (DEMO) {
+      $("demoBadge").classList.remove("hidden");
+      lineProfile = null;
+      return await loadMe();
+    }
+    await liff.init({ liffId: LIFF_ID });
+    if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
+    idToken = liff.getIDToken();          // 本人確認はこのトークンをサーバー側で検証して行う
+    try { lineProfile = await liff.getProfile(); } catch (_) { /* 表示用なので失敗しても続行 */ }
+    await loadMe();
+  } catch (e) {
+    $("fatalText").textContent = "LINEから開き直してください。続く場合は運営にお知らせください。（" + e.message + "）";
+    show("fatal");
+  }
+}
+
+/* ===== デモ用の偽サーバー（?demo を付けて開いたときだけ使う） ===== */
+const demoState = { registered: new URLSearchParams(location.search).get("demo") === "registered" };
+function demoServer({ action, code }) {
+  const me = {
+    name: "鈴木 元貴", job: "戦士", avatarUrl: "",
+    exp: 340, level: 4, currentLevelExp: 300, nextLevelExp: 450,
+    nextSession: "1/22（木）20:00〜 テーマ2 前編",
+  };
+  return new Promise((ok) => setTimeout(() => {
+    if (action === "me") return ok(demoState.registered ? { ok: true, registered: true, me } : { ok: true, registered: false });
+    if (action === "register") {
+      if (code !== "DEMO-0001") return ok({ ok: false, error: "招待コードが見つかりません（デモでは DEMO-0001）" });
+      demoState.registered = true; return ok({ ok: true, me });
+    }
+  }, 400));
+}
+
+main();
+</script>
+</body>
+</html>
